@@ -190,25 +190,51 @@ function App() {
     setSearchResults([]);
   }
 
-  const sendMessage = () => {
+  const sendMessage = async () => {
     if (!message.trim()) return;
 
-    const userMessage = message;
-
-    setMessages((prev) => [
-      ...prev,
-      { type: "user", text: userMessage },
-      {
-        type: "bot",
-        text: getWeatherResponse(userMessage),
-      },
-    ]);
-
+    const question = message;
     setMessage("");
+    setMessages((prev) => [...prev, { type: "user", text: question }]);
+
+    const text = await getWeatherResponse(question);
+    setMessages((prev) => [...prev, { type: "bot", text }]);
   };
 
-  function getWeatherResponse(text) {
-    return answerWeatherQuery(text, weather, location);
+  async function getWeatherResponse(question) {
+    if (!weather) return answerWeatherQuery(question, weather, location);
+
+    // send 48 hours, not all 168, to keep cost down
+    const hourly = Object.fromEntries(
+      Object.entries(weather.hourly).map(([key, values]) => [
+        key,
+        values.slice(0, 48),
+      ]),
+    );
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          question,
+          context: {
+            location,
+            current: weather.current,
+            hourly,
+            daily: weather.daily,
+          },
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Request failed: ${res.status}`);
+      return data.text;
+    } catch (err) {
+      console.error(err);
+      // fall back to the rule-based engine
+      const fallback = answerWeatherQuery(question, weather, location);
+      return `Gemini error: ${err.message}\n\n${fallback}`;
+    }
   }
 
   return (
